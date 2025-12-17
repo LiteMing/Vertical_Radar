@@ -1,5 +1,4 @@
 package com.liteming.viewpoint_radar.radar;
-
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.*;
 import dev.xkmc.fastprojectileapi.entity.SimplifiedProjectile;
@@ -67,7 +66,7 @@ public class VerticalRadarRenderer implements IGuiOverlay {
 
         if (YOUKAI_LOADED && Config.showProjectiles) {
             renderYHDanmaku(playerPos, partialTick, radarCenterX, radarCenterY,
-                    guiGraphics, mc);
+                    guiGraphics, mc, radarWidth, radarHeight);
         }
 
         renderPlayerIcon(guiGraphics, radarCenterX, radarCenterY);
@@ -78,10 +77,9 @@ public class VerticalRadarRenderer implements IGuiOverlay {
     }
 
     private void renderYHDanmaku(Vec3 playerPos, float partialTick, int centerX, int centerY,
-                                 GuiGraphics guiGraphics, Minecraft mc) {
+                                 GuiGraphics guiGraphics, Minecraft mc, int radarWidth, int radarHeight) {
         try {
             ClientDanmakuCache cache = ClientDanmakuCache.get(mc.level);
-
             Iterable<SimplifiedProjectile> allDanmaku =
                     ((ClientDanmakuCacheAccessor) cache).viewpointRadar$getAllProjectiles();
 
@@ -93,12 +91,17 @@ public class VerticalRadarRenderer implements IGuiOverlay {
                 double lerpZ = lerp(partialTick, projectile.zOld, projectile.getZ());
                 Vec3 projectilePos = new Vec3(lerpX, lerpY, lerpZ);
 
-// 计算弹幕到玩家的实际3D距离
                 double distToPlayer = projectilePos.distanceTo(playerPos);
                 if (distToPlayer > Config.entityScanDistance) continue;
 
                 Vec3 relativePos = projectilePos.subtract(playerPos);
-                Vec3 transformedPos = transformToViewSpace(relativePos, partialTick, mc.player);
+                Vec3 transformedPos;
+
+                if (Config.radarMode == Config.RadarMode.TOP_DOWN) {
+                    transformedPos = transformToTopDownSpace(relativePos, partialTick, mc.player);
+                } else {
+                    transformedPos = transformToViewSpace(relativePos, partialTick, mc.player);
+                }
 
                 if (transformedPos == null) continue;
 
@@ -111,6 +114,15 @@ public class VerticalRadarRenderer implements IGuiOverlay {
 
                 float renderX = (float) (centerX - transformedPos.x * Config.radarScale);
                 float renderY = (float) (centerY - transformedPos.y * Config.radarScale);
+
+// Clipping check for top-down mode
+                if (Config.radarMode == Config.RadarMode.TOP_DOWN) {
+                    float maxRadius = Math.min(radarWidth, radarHeight) / 2.0f * 0.9f;
+                    float distFromCenter = (float) Math.sqrt(
+                            Math.pow(renderX - centerX, 2) + Math.pow(renderY - centerY, 2)
+                    );
+                    if (distFromCenter > maxRadius) continue;
+                }
 
                 float distToPlayerScreen = (float) Math.sqrt(
                         Math.pow(renderX - centerX, 2) + Math.pow(renderY - centerY, 2)
@@ -141,17 +153,12 @@ public class VerticalRadarRenderer implements IGuiOverlay {
 
                 color = (color & 0x00FFFFFF) | (alpha << 24);
 
-// 修改：使用实际3D距离计算弹幕飞行进度
-// distToPlayer 是弹幕到玩家的实际距离
-// 距离越近，进度圆越大
                 float progressRadius = calculateProgressRadius(distToPlayer, Config.dotSize / 2.0f);
 
-// 先绘制内部半透明进度圆
                 if (Config.showProjectileProgress) {
                     renderProgressCircle(guiGraphics, renderX, renderY, progressRadius, color);
                 }
 
-// 再绘制外部空心圆
                 renderCircle(guiGraphics, renderX, renderY, Config.dotSize / 2.0f, color);
             }
         } catch (Exception e) {
@@ -159,33 +166,14 @@ public class VerticalRadarRenderer implements IGuiOverlay {
         }
     }
 
-    /**
-
-     计算弹幕飞行进度的半径
-
-     @param distanceToPlayer 弹幕到玩家的实际3D距离
-
-     @param maxRadius 最大半径（空心圆的半径）
-
-     @return 进度圆的半径
-     */
     private float calculateProgressRadius(double distanceToPlayer, float maxRadius) {
-// distanceToPlayer 范围：0 到 entityScanDistance
-// 当距离接近 entityScanDistance 时，进度接近0（刚进入扫描范围）
-// 当距离接近 0 时，进度接近1（到达玩家位置）
-
         double normalizedDistance = distanceToPlayer / Config.entityScanDistance;
-
-// 反转：距离越近，进度越高
         double progress = 1 - normalizedDistance;
-
-// 确保进度在 0-1 范围内
         progress = Math.max(0.0, Math.min(1.0, progress));
-
-// 计算半径：从最小半径到填满整个圆
         float minRadius = (float) (maxRadius * Config.progressMinRadiusPercent);
         return (float) (minRadius + (maxRadius - minRadius) * progress);
     }
+
     private void renderProgressCircle(GuiGraphics guiGraphics, float x, float y, float radius, int color) {
         PoseStack pose = guiGraphics.pose();
         pose.pushPose();
@@ -195,12 +183,10 @@ public class VerticalRadarRenderer implements IGuiOverlay {
         Tesselator tesselator = Tesselator.getInstance();
         BufferBuilder buffer = tesselator.getBuilder();
 
-// 提取原色并设置半透明
         int red = (color >> 16) & 0xFF;
         int green = (color >> 8) & 0xFF;
         int blue = color & 0xFF;
         int alpha = (int) (((color >> 24) & 0xFF) * Config.progressCircleAlpha);
-
 
         buffer.begin(VertexFormat.Mode.TRIANGLE_FAN, DefaultVertexFormat.POSITION_COLOR);
         buffer.vertex(matrix, x, y, 0).color(red, green, blue, alpha).endVertex();
@@ -215,14 +201,11 @@ public class VerticalRadarRenderer implements IGuiOverlay {
         pose.popPose();
     }
 
-
     private void renderRadarBackground(GuiGraphics guiGraphics, int centerX, int centerY,
                                        int width, int height) {
         float radius = Math.min(width, height) / 2.0f * 0.9f;
-
         int alpha = (int) (Config.radarBackgroundAlpha * 255);
         int color = (alpha << 24);
-
         renderFilledCircle(guiGraphics, centerX, centerY, radius, color);
     }
 
@@ -242,26 +225,44 @@ public class VerticalRadarRenderer implements IGuiOverlay {
 
         buffer.begin(VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION_COLOR);
 
-        float top = centerY - PLAYER_ICON_SIZE;
-        float bottom = centerY + PLAYER_ICON_SIZE;
-        float left = centerX - PLAYER_ICON_SIZE;
-        float right = centerX + PLAYER_ICON_SIZE;
+        if (Config.radarMode == Config.RadarMode.TOP_DOWN) {
+            // 箭头固定指向上方（不旋转）
+            float arrowLength = PLAYER_ICON_SIZE * 1.5f;
+            float arrowWidth = PLAYER_ICON_SIZE * 0.8f;
+            // 箭头尖端指向上方
+            float tipX = centerX;
+            float tipY = centerY - arrowLength;
+            // 箭头底部两个角
+            float baseX1 = centerX - arrowWidth;
+            float baseY1 = centerY;
+            float baseX2 = centerX + arrowWidth;
+            float baseY2 = centerY;
+            buffer.vertex(matrix, tipX, tipY, 0).color(red, green, blue, alpha).endVertex();
+            buffer.vertex(matrix, baseX1, baseY1, 0).color(red, green, blue, alpha).endVertex();
+            buffer.vertex(matrix, baseX2, baseY2, 0).color(red, green, blue, alpha).endVertex();
+        }else {
+// Original diamond icon for vertical mode
+            float top = centerY - PLAYER_ICON_SIZE;
+            float bottom = centerY + PLAYER_ICON_SIZE;
+            float left = centerX - PLAYER_ICON_SIZE;
+            float right = centerX + PLAYER_ICON_SIZE;
 
-        buffer.vertex(matrix, centerX, top, 0).color(red, green, blue, alpha).endVertex();
-        buffer.vertex(matrix, right, centerY, 0).color(red, green, blue, alpha).endVertex();
-        buffer.vertex(matrix, centerX, centerY, 0).color(red, green, blue, alpha).endVertex();
+            buffer.vertex(matrix, centerX, top, 0).color(red, green, blue, alpha).endVertex();
+            buffer.vertex(matrix, right, centerY, 0).color(red, green, blue, alpha).endVertex();
+            buffer.vertex(matrix, centerX, centerY, 0).color(red, green, blue, alpha).endVertex();
 
-        buffer.vertex(matrix, right, centerY, 0).color(red, green, blue, alpha).endVertex();
-        buffer.vertex(matrix, centerX, bottom, 0).color(red, green, blue, alpha).endVertex();
-        buffer.vertex(matrix, centerX, centerY, 0).color(red, green, blue, alpha).endVertex();
+            buffer.vertex(matrix, right, centerY, 0).color(red, green, blue, alpha).endVertex();
+            buffer.vertex(matrix, centerX, bottom, 0).color(red, green, blue, alpha).endVertex();
+            buffer.vertex(matrix, centerX, centerY, 0).color(red, green, blue, alpha).endVertex();
 
-        buffer.vertex(matrix, centerX, bottom, 0).color(red, green, blue, alpha).endVertex();
-        buffer.vertex(matrix, left, centerY, 0).color(red, green, blue, alpha).endVertex();
-        buffer.vertex(matrix, centerX, centerY, 0).color(red, green, blue, alpha).endVertex();
+            buffer.vertex(matrix, centerX, bottom, 0).color(red, green, blue, alpha).endVertex();
+            buffer.vertex(matrix, left, centerY, 0).color(red, green, blue, alpha).endVertex();
+            buffer.vertex(matrix, centerX, centerY, 0).color(red, green, blue, alpha).endVertex();
 
-        buffer.vertex(matrix, left, centerY, 0).color(red, green, blue, alpha).endVertex();
-        buffer.vertex(matrix, centerX, top, 0).color(red, green, blue, alpha).endVertex();
-        buffer.vertex(matrix, centerX, centerY, 0).color(red, green, blue, alpha).endVertex();
+            buffer.vertex(matrix, left, centerY, 0).color(red, green, blue, alpha).endVertex();
+            buffer.vertex(matrix, centerX, top, 0).color(red, green, blue, alpha).endVertex();
+            buffer.vertex(matrix, centerX, centerY, 0).color(red, green, blue, alpha).endVertex();
+        }
 
         tesselator.end();
         pose.popPose();
@@ -300,8 +301,12 @@ public class VerticalRadarRenderer implements IGuiOverlay {
         Vec3 entityPos = entity.getPosition(partialTick);
         Vec3 relativePos = entityPos.subtract(playerPos);
 
-        Vec3 transformedPos = transformToViewSpace(relativePos, partialTick,
-                Minecraft.getInstance().player);
+        Vec3 transformedPos;
+        if (Config.radarMode == Config.RadarMode.TOP_DOWN) {
+            transformedPos = transformToTopDownSpace(relativePos, partialTick, Minecraft.getInstance().player);
+        } else {
+            transformedPos = transformToViewSpace(relativePos, partialTick, Minecraft.getInstance().player);
+        }
 
         if (transformedPos == null) return;
 
@@ -363,6 +368,10 @@ public class VerticalRadarRenderer implements IGuiOverlay {
         pose.popPose();
     }
 
+    /**
+
+     Transform to view space for VERTICAL radar mode (original first-person view)
+     */
     private Vec3 transformToViewSpace(Vec3 relativePos, float partialTick, Player player) {
         double dx = relativePos.x;
         double dy = relativePos.y;
@@ -379,11 +388,34 @@ public class VerticalRadarRenderer implements IGuiOverlay {
         double sinPitch = Math.sin(pitchRad);
         double y2 = dy * cosPitch - z1 * sinPitch;
         double z2 = dy * sinPitch + z1 * cosPitch;
-        // 修改这里：将深度起点后移3格
         double adjustedZ = z2 + 3.0;
 
         if (adjustedZ < 0) return null;
-        return new Vec3(x1, y2, adjustedZ);  // 返回调整后的深度
+        return new Vec3(x1, y2, adjustedZ);
+    }
+
+    /**
+
+     Transform to top-down space for TOP_DOWN radar mode (overhead map view)
+     */
+    private Vec3 transformToTopDownSpace(Vec3 relativePos, float partialTick, Player player) {
+        double dx = relativePos.x;
+        double dy = relativePos.y;
+        double dz = relativePos.z;
+
+// Rotate based on player's yaw (horizontal rotation)
+        float yaw = player.getViewYRot(partialTick);
+        double yawRad = Math.toRadians(-yaw);
+        double cosYaw = Math.cos(yawRad);
+        double sinYaw = Math.sin(yawRad);
+
+// Transform: x = horizontal left/right, y = vertical forward/back, z = height
+        double x = dx * cosYaw - dz * sinYaw;  // Horizontal position
+        double z = dx * sinYaw + dz * cosYaw;  // Forward/back position
+
+// For top-down view, we use Z as forward and Y as height
+// Return Vec3 where: x = left/right, y = forward/back, z = height difference
+        return new Vec3(x, z, dy);
     }
 
     private double lerp(float partialTick, double old, double current) {

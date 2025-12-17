@@ -22,6 +22,13 @@ public class Config {
             .comment("Key binding to toggle radar on/off (e.g., 'R', 'V', 'NUMPAD1')")
             .define("radarToggleKey", "R");
 
+    // NEW: Radar mode selection
+    private static final ForgeConfigSpec.EnumValue<RadarMode> RADAR_MODE = BUILDER
+            .comment("Radar display mode:",
+                    "VERTICAL - First-person viewpoint radar (entities shown relative to view direction)",
+                    "TOP_DOWN - Overhead map view (entities shown from above)")
+            .defineEnum("radarMode", RadarMode.VERTICAL);
+
     static {
         BUILDER.pop();
     }
@@ -115,8 +122,6 @@ public class Config {
                     "0.05 = 5% (almost invisible when far), 0.1 = 10%, etc.")
             .defineInRange("progressMinRadiusPercent", 0.01, 0.01, 0.5);
 
-
-
     static {
         BUILDER.pop();
     }
@@ -144,6 +149,7 @@ public class Config {
     // ========== Public Static Fields for Easy Access ==========
     public static boolean radarEnabled;
     public static String radarToggleKey;
+    public static RadarMode radarMode;
     public static boolean showEnemies;
     public static boolean showPlayers;
     public static boolean showProjectiles;
@@ -162,7 +168,7 @@ public class Config {
     public static double radarPositionX;
     public static double radarPositionY;
 
-    // NEW: Projectile progress settings
+    // Projectile progress settings
     public static boolean showProjectileProgress;
     public static double progressCircleAlpha;
     public static double progressMinRadiusPercent;
@@ -176,6 +182,7 @@ public class Config {
 // Load all config values when config is loaded or reloaded
         radarEnabled = RADAR_ENABLED.get();
         radarToggleKey = RADAR_TOGGLE_KEY.get();
+        radarMode = RADAR_MODE.get();
         showEnemies = SHOW_ENEMIES.get();
         showPlayers = SHOW_PLAYERS.get();
         showProjectiles = SHOW_PROJECTILES.get();
@@ -194,11 +201,10 @@ public class Config {
         radarPositionX = RADAR_POSITION_X.get();
         radarPositionY = RADAR_POSITION_Y.get();
 
-// NEW: Load projectile progress settings
+// Load projectile progress settings
         showProjectileProgress = SHOW_PROJECTILE_PROGRESS.get();
         progressCircleAlpha = PROGRESS_CIRCLE_ALPHA.get();
         progressMinRadiusPercent = PROGRESS_MIN_RADIUS_PERCENT.get();
-
 
 // Validate that maxDisplayDistance <= entityScanDistance
         if (maxDisplayDistance > entityScanDistance) {
@@ -206,9 +212,15 @@ public class Config {
         }
     }
 
-    // ========== Toggle Methods ==========
+// ========== Toggle Methods ==========
 
     public static boolean isRadarActive() {
         return radarEnabled && radarRuntimeEnabled;
+    }
+
+    // ========== Radar Mode Enum ==========
+    public enum RadarMode {
+        VERTICAL,   // Original first-person viewpoint radar
+        TOP_DOWN    // New overhead map view
     }
 }
